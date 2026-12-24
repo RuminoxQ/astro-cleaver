@@ -1,0 +1,22 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "scores": {
+      "$mode": {
+        ".read": "$mode === 'waves' || $mode === 'rush' || $mode === 'swing'",
+        ".indexOn": ["s", "t"],
+        "$id": {
+          ".write": "($mode === 'waves' || $mode === 'rush' || $mode === 'swing') && ((!data.exists() && newData.exists()) || (data.exists() && !newData.exists() && data.child('t').val() < now - 86400000))",
+          ".validate": "$id.length === 20 && newData.hasChildren(['n', 's', 'l', 'w', 't'])",
+          "n": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 12 && newData.val().matches(/^[A-Z0-9]+( [A-Z0-9]+)*$/)" },
+          "s": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 500000 && newData.val() % 10 === 0" },
+          "l": { ".validate": "newData.val() === 0 || newData.val() === 1 || newData.val() === 2" },
+          "w": { ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 200 && newData.val() % 1 === 0" },
+          "t": { ".validate": "newData.val() === now" },
+          "$other": { ".validate": false }
+        }
+      }
+    }
+  }
+}
