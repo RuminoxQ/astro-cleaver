@@ -3,5 +3,5 @@
 // https://astro-cleaver-default-rtdb.asia-southeast1.firebasedatabase.app
 // Leave it empty and high scores stay on each device.
 window.ASTRO_CONFIG = {
-  databaseURL: ''
+  databaseURL: 'https://astro-cleaver-default-rtdb.asia-southeast1.firebasedatabase.app'
 };
