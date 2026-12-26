@@ -174,7 +174,7 @@ const fmt = n => Math.round(n).toLocaleString('en-US');
 const CY = '#4DF3FF', MG = '#FF3FB4', GO = '#FFD02E', HZ = '#FF5A2B', WH = '#fff', COL = [CY, MG];
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('astrocleaver.' + k)) ?? d } catch { return d } }, set(k, v) { try { localStorage.setItem('astrocleaver.' + k, JSON.stringify(v)) } catch {} } };
-const opt = Object.assign({ room: false, arm: true, svis: 25, ssen: 60, svol: 70, smus: 45, level: 1, cam: '' }, store.get('settings', {}));
+const opt = Object.assign({ room: false, arm: true, svis: 25, ssen: 60, svol: 70, smus: 45, level: 1, cam: '' }, store.get('settings', {})); if (!opt.v) { opt.v = 2; opt.arm = true } // an earlier version could switch arm tracking off by mistake
 let scores = { waves: [], rush: [], swing: [] };
 
 /* ---------- tuning: change these to rebalance the game ---------- */
@@ -287,11 +287,11 @@ function visionCore(post) {
         if (m.kind === 'hands') {
           let buf = await bytes(own ? root + 'hand_landmarker.txt' : GOOGLE + 'hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task', .6, .05, own ? 10425476 : 7819105);
           if (own) buf = unbase64(new TextDecoder().decode(buf)); // the copy beside the page is stored as text
-          hands = await v.HandLandmarker.createFromOptions(files, { baseOptions: { modelAssetBuffer: buf, delegate: m.delegate }, runningMode: 'VIDEO', numHands: 2, minTrackingConfidence: .4 });
+          const mk = n => v.HandLandmarker.createFromOptions(n ? { ...files, wasmLoaderPath: files.wasmLoaderPath + '?' + n } : files, { baseOptions: { modelAssetBuffer: buf.slice(), delegate: m.delegate }, runningMode: 'VIDEO', numHands: 1, minHandDetectionConfidence: .4, minHandPresenceConfidence: .35, minTrackingConfidence: .3 }); hands = [await mk(0), await mk(2)]; // one for each hand; the loader only runs once per address
           post({ t: 'progress', v: .85 });
-          if (m.warm) { hands.detectForVideo(m.warm, performance.now()); hands.detectForVideo(m.warm, performance.now() + 1); const a = performance.now(); hands.detectForVideo(m.warm, a + 2); ms = performance.now() - a }
+          if (m.warm) { const two = at => hands.forEach(h => h.detectForVideo(m.warm, at)); two(performance.now()); two(performance.now() + 1); const a = performance.now(); two(a + 2); ms = performance.now() - a }
         } else if (m.kind === 'pose') {
-          let buf = await bytes(own ? root + 'pose_landmarker.txt' : GOOGLE + 'pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task', .7, .05, own ? 7703664 : 5777746); if (own) buf = unbase64(new TextDecoder().decode(buf));
+          let buf = await bytes(own ? root + 'pose_landmarker.txt' : GOOGLE + 'pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task', .7, .05, own ? 12530932 : 9398198); if (own) buf = unbase64(new TextDecoder().decode(buf));
           pose = await v.PoseLandmarker.createFromOptions(files, { baseOptions: { modelAssetBuffer: buf, delegate: m.delegate }, runningMode: 'VIDEO', numPoses: 1 }); post({ t: 'progress', v: .9 });
           if (m.warm) { pose.detectForVideo(m.warm, performance.now()); const a = performance.now(); pose.detectForVideo(m.warm, a + 1); ms = performance.now() - a }
         } else {
@@ -300,7 +300,7 @@ function visionCore(post) {
         }
         post({ t: 'ready', ms });
       } else if (m.t === 'frame') {
-        if (hands) { const r = hands.detectForVideo(m.img, m.at); post({ t: 'hands', at: m.at, hands: r.landmarks.map(l => l.map(p => [p.x, p.y])) }) }
+        if (hands) { const out = hands.map((h, i) => { if (!m.img[i]) return 0; const l = h.detectForVideo(m.img[i], m.at).landmarks[0]; m.img[i].close && m.img[i].close(); return l ? l.map(p => [p.x, p.y]) : null }); post({ t: 'hands', at: m.at, hands: out }) }
         else if (pose) { const r = pose.detectForVideo(m.img, m.at), l = r.landmarks[0]; post({ t: 'pose', at: m.at, arms: l ? [[11, 13, 15, 19], [12, 14, 16, 20]].map(k => k.map(i => [l[i].x, l[i].y, l[i].visibility ?? 1])) : null }); r.close && r.close() }
         else if (seg) {
           const r = seg.segmentForVideo(m.img, m.at), k = r.confidenceMasks[0], a = k.getAsFloat32Array(), W = k.width, H = k.height, d = new Uint8ClampedArray(W * H * 4);
@@ -321,8 +321,8 @@ class Vision {
       if (where === 'page' && this.kind !== 'hands') break; // the extras only ever run in the background
       try {
         const ms = await this.open(where, delegate, base, warm);
-        if (where !== 'page' && delegate === 'GPU' && ms > 60) { // no real graphics card: see if the processor is faster
-          const v = new Vision(this.kind, this.on); try { const m2 = await v.open(where, 'CPU', base, warm); if (m2 < ms) { this.kill(); this.send = v.send; this.kill = v.kill; v.on = this.on; v.boss = this } else v.stop() } catch { v.stop() }
+        if (where !== 'page' && delegate === 'GPU' && ms > (this.kind === 'hands' ? 80 : 60)) { // no real graphics card: see if the processor is faster
+          const v = new Vision(this.kind, this.on); try { const m2 = await v.open(where, 'CPU', base, warm); if (m2 < ms) { this.kill(); this.busy = false; this.send = v.send; this.kill = v.kill; v.on = this.on; v.boss = this } else v.stop() } catch { v.stop() }
         }
         return } catch (e) { err = e; this.stop(); if (/Could not load|Failed to fetch|dynamically imported/i.test(e.message) && where === 'page') break }
     }
@@ -330,7 +330,7 @@ class Vision {
   }
   open(where, delegate, base, warm) {
     return new Promise((ok, no) => {
-      const got = d => { const me = this.boss || this; me.busy = d.t === 'progress' ? me.busy : false; if (d.t === 'ready') { this.ready = true; ok(d.ms || 0) } else if (d.t === 'fail') { if (me.ready) { me.ready = false; this.on({ t: 'dead' }) } else no(Error(d.e)) } else this.on(d) };
+      const got = d => { const me = this.boss || this; me.busy = d.t === 'progress' ? me.busy : false; if (d.t === 'ready') { this.ready = true; ok(d.ms || 0) } else if (d.t === 'fail') { if (me.ready) { me.ready = false; this.on({ t: 'dead' }) } else no(Error(d.e)) } else { this.on(d); if (d.t !== 'progress' && d.t !== 'mask' && me.kind !== 'person') pump() } };
       if (where !== 'page') {
         const url = URL.createObjectURL(new Blob([`const f=(${visionCore})((d,x)=>postMessage(d,x||[]));onmessage=e=>f(e.data)`], { type: 'text/javascript' }));
         const w = new Worker(url, where === 'worker' ? { type: 'module' } : undefined); w.onmessage = e => got(e.data); w.onerror = e => { e.preventDefault(); no(Error(e.message || 'worker blocked')) };
@@ -339,9 +339,9 @@ class Vision {
       this.send({ t: 'init', kind: this.kind, delegate, base, module: where === 'worker', person: this.kind !== 'person' ? '' : $('person').textContent.trim(), warm });
     });
   }
-  async frame(video, w, h) {
-    if (!this.ready || this.busy) return; this.busy = true;
-    try { const img = await createImageBitmap(video, { resizeWidth: w, resizeHeight: h }); if (this.ready) this.send({ t: 'frame', img, at: performance.now() }, [img]) } catch { this.busy = false }
+  async frame(video, w, h, at = performance.now()) {
+    if (!this.ready || this.busy) return; this.busy = true; at = this.at = Math.max(at, (this.at || performance.now()) + 1);
+    try { const img = Array.isArray(video) ? await Promise.all(video.map(c => c && createImageBitmap(c))) : await createImageBitmap(video, { resizeWidth: w, resizeHeight: h, resizeQuality: 'medium' }); if (this.ready) this.send({ t: 'frame', img, at }, [].concat(img).filter(Boolean)) } catch { this.busy = false }
   }
   stop() { this.ready = false; this.busy = false; this.kill && this.kill(); this.kill = null }
 }
@@ -496,7 +496,7 @@ function drawCrack(c) {
 
 /* ---------- blades ---------- */
 class Euro { // One Euro filter: steady when slow, quick when fast
-  constructor(m = 1.6, b = .012) { this.m = m; this.b = b; this.x = null }
+  constructor(m = 2.4, b = .02) { this.m = m; this.b = b; this.x = null }
   f(v, dt) { if (this.x === null) { this.x = v; this.d = 0; return v } const al = c => 1 / (1 + 1 / (TAU * c * dt)); this.d += al(1) * ((v - this.x) / dt - this.d); this.x += al(this.m + this.b * Math.abs(this.d)) * (v - this.x); return this.x }
 }
 const mkBlade = i => ({ i, on: false, src: '', x: 0, y: 0, t: 0, seen: 0, active: false, pts: [], size: 110, lm: null, sw: null, dir: null, v: 0, wrong: 0 });
@@ -535,7 +535,7 @@ function drawBlade(b, now) {
 const segDist = (x0, y0, x1, y1, cx, cy) => { const dx = x1 - x0, dy = y1 - y0, l = dx * dx + dy * dy, u = l ? clamp(((cx - x0) * dx + (cy - y0) * dy) / l, 0, 1) : 0; return Math.hypot(x0 + dx * u - cx, y0 + dy * u - cy) };
 
 /* ---------- the camera ---------- */
-const hand = { live: false, gap: 280, at: 0, pgap: 300, pat: 0, plast: -1, pose: null, arms: null, armT: 0, vision: null, room: null, last: -1, n: 0, seen: 0, euro: [], roomSkip: 0 };
+const hand = { every: 33, nap: 0, naps: 0, live: false, gap: 280, at: 0, pgap: 300, pat: 0, plast: -1, pose: null, arms: null, armT: 0, vision: null, room: null, last: -1, n: 0, seen: 0, euro: [], roomSkip: 0 };
 const BONES = [[0, 1, 2, 3, 4], [0, 5, 6, 7, 8], [5, 9, 10, 11, 12], [9, 13, 14, 15, 16], [13, 17, 18, 19, 20], [0, 17]];
 /* Which camera. Names are only known once the player has allowed one. */
 let cams = [], swapping = false;
@@ -544,10 +544,25 @@ async function askCamera() {
   if (opt.cam) try { return await ask({ deviceId: { exact: opt.cam } }) } catch (e) { if (e.name === 'NotAllowedError') throw e } // that one was unplugged: use any other
   return ask({ facingMode: 'user' });
 }
-async function useStream(s) { vid.srcObject = s; s.getVideoTracks()[0].onended = () => { if (hand.live && !swapping) { closeCamera(); camError('ended') } }; try { await vid.play() } catch {} light.t = 0; light.n = 0; await listCams() }
+/* Fast hands need many pictures a second. If this camera can do 50 or more, use that mode, even if the picture is smaller. */
+async function fastest(s) {
+  const t = s.getVideoTracks()[0], c = t.getCapabilities ? t.getCapabilities() : {}, now = () => (t.getSettings().frameRate || 0);
+  if (!(c.frameRate && c.frameRate.max >= 50) || now() >= 50) return;
+  for (const [w, h] of [[960, 540], [640, 480]]) try { await t.applyConstraints({ width: { ideal: w }, height: { ideal: h }, frameRate: { min: 50, ideal: 60 } }); if (now() >= 50) return } catch {}
+  try { await t.applyConstraints({ width: { ideal: 960 }, height: { ideal: 540 }, frameRate: { ideal: 60 } }) } catch {}
+}
+/* Called for every new camera picture, with the time it was really taken. */
+const shot = { id: 0, at: 0, n: 0, t: 0, fps: 0 };
+function watch() {
+  const id = ++shot.id; shot.at = shot.t = shot.fps = 0; if (!vid.requestVideoFrameCallback) return;
+  const next = (now, m) => { if (id !== shot.id || !vid.srcObject) return; vid.requestVideoFrameCallback(next); const T = performance.now(), c = m.captureTime; shot.at = c && c <= T && T - c < 400 ? c : now;
+    if (!shot.t || T - shot.t > 4000) { shot.t = T; shot.n = m.presentedFrames } else if (T - shot.t > 1500) { shot.fps = (m.presentedFrames - shot.n) * 1000 / (T - shot.t); shot.t = T; shot.n = m.presentedFrames; if (settingsOpen) drawCams() } pump() };
+  vid.requestVideoFrameCallback(next);
+}
+async function useStream(s) { await fastest(s); vid.srcObject = s; hand.aim = [null, null]; hand.wrist = [null, null]; watch(); s.getVideoTracks()[0].onended = () => { if (hand.live && !swapping) { closeCamera(); camError('ended') } }; try { await vid.play() } catch {} light.t = 0; light.n = 0; await listCams() }
 async function listCams() { try { cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput') } catch { cams = [] } drawCams() }
 const camNow = () => { const t = vid.srcObject && vid.srcObject.getVideoTracks()[0], id = t && t.getSettings().deviceId; return Math.max(0, cams.findIndex(c => c.deviceId === id)) };
-function drawCams() { const many = hand.live && cams.length > 1, i = camNow(), n = cams[i] && cams[i].label.replace(/ \([0-9a-f]{4}:[0-9a-f]{4}\)$/i, '') || 'Camera ' + (i + 1); $('camnext').disabled = !many || swapping; $('camnext').style.opacity = many ? 1 : .5; $('camname').textContent = !hand.live ? 'Turn on the camera first' : swapping ? 'Switching…' : cams.length > 1 ? `${i + 1} of ${cams.length}: ${n}` : n; $('camswap').style.display = many ? '' : 'none'; $('camswap').disabled = swapping }
+function drawCams() { const many = hand.live && cams.length > 1, i = camNow(), n = cams[i] && cams[i].label.replace(/ \([0-9a-f]{4}:[0-9a-f]{4}\)$/i, '') || 'Camera ' + (i + 1); $('camnext').disabled = !many || swapping; $('camnext').style.opacity = many ? 1 : .5; $('camname').textContent = !hand.live ? 'Turn on the camera first' : swapping ? 'Switching…' : (cams.length > 1 ? `${i + 1} of ${cams.length}: ${n}` : n) + (shot.fps ? `, ${Math.round(shot.fps)} pictures a second` : ''); $('camswap').style.display = many ? '' : 'none'; $('camswap').disabled = swapping }
 async function nextCam() {
   if (swapping || !hand.live || cams.length < 2) return; swapping = true; const old = opt.cam; opt.cam = cams[(camNow() + 1) % cams.length].deviceId; drawCams();
   try { const o = vid.srcObject; if (o) o.getTracks().forEach(t => { t.onended = null; t.stop() }); let s; try { s = await askCamera() } catch (e) { opt.cam = old; s = await askCamera() } if (!hand.live) { s.getTracks().forEach(t => t.stop()) } else { hand.last = hand.plast = -1; maskAt = 0; await useStream(s); saveOpt() } } catch (e) { swapping = false; closeCamera(); camError(e.name); return }
@@ -556,10 +571,11 @@ async function nextCam() {
 if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange', () => { if (hand.live && !swapping) listCams() });
 /* Light: look at a tiny copy of the picture about twice a second. */
 const light = { bad: '', t: 0, n: 0, told: -1e9, c: document.createElement('canvas') }; light.c.width = 32; light.c.height = 18;
-const DARK = { dark: ['Your room is too dark', 'Turn on a light so the camera can see your hands.'], glare: ['Too much light in the camera', 'Turn it away from the window or lamp.'] };
+const DARK = { dark: ['Your room is too dark', 'Turn on a light so the camera can see your hands.'], glare: ['Too much light in the camera', 'Turn it away from the window or lamp.'], slow: ['The camera is running slowly', 'Add more light in front of you. Cameras slow down in a dim room.'] };
+let raf = 16; // how long one screen refresh takes here
 function checkLight(now) {
   if (!hand.live || vid.readyState < 2 || now - light.t < 450) return; light.t = now; const x = light.c.getContext('2d', { willReadFrequently: true }); x.drawImage(vid, 0, 0, 32, 18); const d = x.getImageData(0, 0, 32, 18).data; let m = 0; for (let i = 0; i < d.length; i += 4) m += d[i] * .3 + d[i + 1] * .59 + d[i + 2] * .11; m /= 576; light.m = m;
-  const b = light.bad === 'dark' ? (m < 62 ? 'dark' : '') : light.bad === 'glare' ? (m > 222 ? 'glare' : '') : m < 48 ? 'dark' : m > 236 ? 'glare' : ''; if (b === light.bad) { light.n = 0; return } if (++light.n < 3) return; light.n = 0; light.bad = b; drawLight(); if (b && S !== 'calib' && now - light.told > 45000) { light.told = now; toast(DARK[b][0] + '. ' + DARK[b][1]) }
+  const b = light.bad === 'dark' ? (m < 62 ? 'dark' : '') : light.bad === 'glare' ? (m > 222 ? 'glare' : '') : m < 48 ? 'dark' : m > 236 ? 'glare' : shot.fps && shot.fps < (light.bad === 'slow' ? 24 : 20) && m < 120 && raf < 26 ? 'slow' : ''; if (b === light.bad) { light.n = 0; return } if (++light.n < (b === 'slow' ? 8 : 3)) return; light.n = 0; light.bad = b; drawLight(); if (b && S !== 'calib' && now - light.told > 45000) { light.told = now; toast(DARK[b][0] + '. ' + DARK[b][1]) }
 }
 function drawLight() { const w = DARK[light.bad]; $('chint').innerHTML = w ? `<b class="gold">${w[0]}.</b><br>${w[1]}` : 'Step back until your head and shoulders fit the corners.'; if (w && S === 'calib') say(w.join('. ')) }
 
@@ -571,7 +587,7 @@ async function openCamera() {
   await useStream(s);
   $('ltext').textContent = 'Loading hand tracking. The first time takes a little longer.';
   try {
-    if (!hand.vision || !hand.vision.ready) { hand.vision = new Vision('hands', onVision); let warm; try { warm = await createImageBitmap(vid, { resizeWidth: 480, resizeHeight: 270 }) } catch {} await hand.vision.start(warm) }
+    if (!hand.vision || !hand.vision.ready) { hand.vision = new Vision('hands', onVision); let warm; try { warm = await createImageBitmap(vid, { resizeWidth: 256, resizeHeight: 256 }) } catch {} await hand.vision.start(warm) }
   } catch (e) { console.warn('Hand tracking:', e); closeCamera(); if (S === 'load') { let gl = null; try { gl = document.createElement('canvas').getContext('webgl2') } catch {} camError(gl ? 'model' : 'gpu') } return }
   if (S !== 'load') { closeCamera(); return }
   hand.live = true; input = 'hand'; hand.last = -1; if (opt.room) roomOn(); drawCams(); drawLight(); show('calib');
@@ -585,9 +601,8 @@ function onVision(m) {
   if (m.t === 'progress') { $('lbar').style.transform = `scaleX(${m.v})`; return }
   if (m.t === 'dead') { closeCamera(); camError('model'); return }
   if (m.t !== 'hands' || !hand.live || swinging()) return;
-  if (hand.at) hand.gap = hand.gap * .8 + clamp((m.at - hand.at) * 2.6, 280, 900) * .2; hand.at = m.at;
-  const box = camRect(), H = m.hands.map(l => { const q = l.map(p => camPoint(p, box)), d = (a, b) => Math.hypot(q[a][0] - q[b][0], q[a][1] - q[b][1]); return { q, x: q[8][0], y: q[8][1], size: Math.max(40, d(0, 9), d(5, 17) * 1.35), pin: d(4, 8) } });
-  if (H.length === 2 && Math.hypot(H[0].x - H[1].x, H[0].y - H[1].y) < 30 && Math.hypot(H[0].q[0][0] - H[1].q[0][0], H[0].q[0][1] - H[1].q[0][1]) < 40) H.pop(); // same hand found twice
+  if (hand.at) hand.every = hand.every * .9 + Math.min(600, m.at - hand.at) * .1; if (hand.at) hand.gap = hand.gap * .8 + clamp((m.at - hand.at) * 2.6, 280, 900) * .2; hand.at = m.at;
+  const box = camRect(), H = readHands(m).map(l => { const q = l.map(p => camPoint(p, box)), d = (a, b) => Math.hypot(q[a][0] - q[b][0], q[a][1] - q[b][1]); return { q, x: q[8][0], y: q[8][1], size: Math.max(40, d(0, 9), d(5, 17) * 1.35), pin: d(4, 8) } });
   // keep each hand on its own blade
   const slot = [null, null], near = (h, b) => b.on && b.src === 'hand' && m.at - b.t < hand.gap ? Math.hypot(h.x - b.x, h.y - b.y) : 1e9, duel = P && P.mode === 'duel';
   if (H.length === 2) { const c = near(H[0], blades[0]) + near(H[1], blades[1]), d = near(H[0], blades[1]) + near(H[1], blades[0]); let sw = d < c; if (c === d || (c >= 1e9 && d >= 1e9 && Math.abs(c - d) < 1)) sw = H[0].x > H[1].x; if (duel && Math.abs(H[0].x - H[1].x) > 260) sw = H[0].x > H[1].x; slot[sw ? 1 : 0] = H[0]; slot[sw ? 0 : 1] = H[1] }
@@ -598,17 +613,42 @@ function onVision(m) {
     (b.hist ||= []).push([m.at, x, y]); if (b.hist.length > 12) b.hist.shift(); const r = h.pin / h.size, was = b.pinch; b.pinch = was ? r < .48 : r < .3; if (b.pinch && !was) pinched(b, m.at);
   });
 }
+/* Zoom windows. The hand tracker is not given the whole picture: each hand gets its own close-up, moved to where that hand should be by now.
+   A hand far from the camera is then still big, and a fast one stays near the middle. A window is aimed by the hand's own movement, or by the arm if the hand was lost.
+   All positions here are in camera pixels. With nothing to follow yet, one window searches the left of the picture and the other the right. */
+const AIM = { T: 256, span: 3, keep: 260 }, zoom = [0, 1].map(() => { const c = document.createElement('canvas'); c.width = c.height = AIM.T; return c }); hand.aim = [null, null]; hand.wrist = [null, null]; hand.map = null; hand.look = 0;
+const ahead = (a, at, max) => { const d = clamp((at - a.at) / 1000, 0, max); return [a.x + a.vx * d, a.y + a.vy * d] }, armsNow = at => hand.wrist.map(a => a && a.ok && at - a.at < 320 ? { p: ahead(a, at, .12), L: a.L } : null);
+function closeUps(at) {
+  const W = vid.videoWidth, H = vid.videoHeight, arm = armsNow(at), m = hand.map = [0, 1].map(k => { const a = hand.aim[k], own = a && at - a.at < AIM.keep, w = own && !(a.miss && arm[k]) ? { p: ahead(a, at, .2), L: a.L } : arm[k]; if (!w) return null; const z = clamp(w.L * AIM.span, 56, H * 1.6); return { p: w.p, L: w.L, x: w.p[0] - z / 2, y: w.p[1] - z / 2, z } });
+  const alone = !m[0] !== !m[1], z = Math.min(W, H); [0, 1].forEach(k => { if (m[k]) return; const right = alone ? hand.look ^= 1 : k; m[k] = { look: true, x: right ? W - z : 0, y: 0, z, hide: alone ? m[1 - k] : null } });
+  hand.turn = (hand.turn || 0) + 1; const lost = k => m[k].look || !hand.aim[k] || hand.aim[k].miss > 2 || at - hand.aim[k].at > AIM.keep; // searching is slow, so look for a missing hand only now and then while the other one is being followed
+  return zoom.map((c, k) => { if (lost(k) && !lost(1 - k) && hand.turn % 3) return null; const x = c.getContext('2d'), t = m[k], q = AIM.T / t.z; x.imageSmoothingQuality = 'medium'; x.fillStyle = '#000'; x.fillRect(0, 0, AIM.T, AIM.T); x.drawImage(vid, t.x, t.y, t.z, t.z, 0, 0, AIM.T, AIM.T); if (t.hide) { const r = t.hide.L * .85; x.fillStyle = '#777'; x.fillRect((t.hide.p[0] - r - t.x) * q, (t.hide.p[1] - r - t.y) * q, 2 * r * q, 2 * r * q) } return c });
+}
+/* From the tracker's answer back to places in the camera picture; also remembers where each hand is heading. */
+function readHands(m) {
+  const W = vid.videoWidth, H = vid.videoHeight, map = hand.map, arm = armsNow(m.at), out = [], dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]); if (!map || !W) return out;
+  const got = m.hands.map((l, k) => { if (!l) return null; const t = map[k], q = l.map(p => [t.x + p[0] * t.z, t.y + p[1] * t.z]), L = Math.max(dist(q[0], q[9]) * 1.75, dist(q[5], q[17]) * 2.6, 12), c = [0, 1].map(j => (q[0][j] + q[5][j] + q[9][j] + q[17][j] + q[8][j]) / 5), a = arm[k];
+    return a && (dist(c, a.p) > a.L * 2.2 || L < a.L * .35 || L > a.L * 2.4) ? null : { q, L, c } }); // not where this arm ends: somebody else's hand, or no hand at all
+  if (got[0] && got[1] && dist(got[0].c, got[1].c) < Math.max(got[0].L, got[1].L) * .4) got[map[0].look && !map[1].look ? 0 : 1] = null; // the same hand seen twice
+  got.forEach((h, k) => { const a = hand.aim[k]; if (!h) { if (a && m.hands[k] !== 0) a.miss++; return } const d = a ? (m.at - a.at) / 1000 : 9, near = d > .004 && d < .3 && dist([a.x, a.y], h.c) < Math.max(a.L * 3, W * .3), v = (j, o, p) => near ? o * .25 + (h.c[j] - p) / d * .75 : 0;
+    hand.aim[k] = { x: h.c[0], y: h.c[1], vx: v(0, a && a.vx, a && a.x), vy: v(1, a && a.vy, a && a.y), L: near ? a.L * .6 + h.L * .4 : h.L, at: m.at, miss: 0 }; out.push(h.q.map(p => [p[0] / W, p[1] / H])) });
+  return out;
+}
 /* Arms: Google's body model finds shoulders, elbows and hands. It backs up the finger tracking, and drives Big swing. */
 const swinging = () => P && P.mode === 'swing' && ['play', 'count'].includes(S);
-const armsWanted = () => hand.live && (S === 'stance' || (P && P.mode === 'swing') || (opt.arm && !(P && P.mode === 'duel')));
+const armsWanted = () => hand.live && (S === 'stance' || (P && P.mode === 'swing') || (opt.arm && performance.now() > hand.nap && !(P && P.mode === 'duel')));
+/* Too slow just now: rest the arms for a minute, then try again; longer each time. The player's own setting is left alone. */
+function armsRest(t) { armsOff(); hand.nap = performance.now() + 60000 * 5 ** hand.naps++; hand.every = 33; toast(t) }
 async function armsOn() {
   if (hand.pose || !hand.live) return; const v = hand.pose = new Vision('pose', m => { if (m.t === 'progress') { if (S === 'stance') $('sbar').style.transform = `scaleX(${m.v})` } else if (m.t === 'pose') onPose(m); else if (m.t === 'dead') armsFail() });
-  try { let warm; try { warm = await createImageBitmap(vid, { resizeWidth: 384, resizeHeight: 216 }) } catch {} await v.start(warm); if (hand.pose !== v) v.stop() } catch (e) { console.warn('Arm tracking:', e); if (hand.pose === v) armsFail() }
+  try { let warm; try { warm = await createImageBitmap(vid, { resizeWidth: 640, resizeHeight: 360 }) } catch {} await v.start(warm); if (hand.pose !== v) v.stop() } catch (e) { console.warn('Arm tracking:', e); if (hand.pose === v) armsFail() }
 }
 function armsOff() { if (hand.pose) { hand.pose.stop(); hand.pose = null } hand.arms = null }
 function armsFail(t = 'Arm tracking could not start, so it was turned off. Your hands still work.') { const s = S === 'stance' || (P && P.mode === 'swing'); armsOff(); opt.arm = false; saveOpt(); toast(t); if (s) show('modes') }
 function onPose(m) {
   if (!hand.live) return; if (hand.pat) hand.pgap = hand.pgap * .8 + clamp((m.at - hand.pat) * 2.6, 300, 900) * .2; hand.pat = m.at;
+  const VW = vid.videoWidth, VH = vid.videoHeight; if (!m.arms) hand.wrist = [null, null]; else { const px = p => [p[0] * VW, p[1] * VH], sh = Math.hypot((m.arms[0][0][0] - m.arms[1][0][0]) * VW, (m.arms[0][0][1] - m.arms[1][0][1]) * VH);
+    hand.wrist = m.arms.map((a, k) => { const e = px(a[1]), w = px(a[2]), f = px(a[3]), o = hand.wrist[k], x = w[0] + (f[0] - w[0]) * .7, y = w[1] + (f[1] - w[1]) * .7, d = o ? (m.at - o.at) / 1000 : 9, j = d > .004 && d < .3; return { x, y, vx: j ? o.vx * .3 + (x - o.x) / d * .7 : 0, vy: j ? o.vy * .3 + (y - o.y) / d * .7 : 0, L: Math.max(sh * .5, Math.hypot(e[0] - w[0], e[1] - w[1]) * .75, 16), ok: a[2][2] > .5, at: m.at } }) }
   const box = camRect(), A = hand.arms = m.arms && m.arms.map(a => { const [s, e, w, f] = a.map(p => camPoint(p, box)); return { s, e, w, f, ok: a[1][2] > .5 && a[2][2] > .5 && f[0] > -40 && f[0] < 1320 && f[1] > -40 && f[1] < 700, len: Math.hypot(e[0] - w[0], e[1] - w[1]) } }); hand.armT = performance.now(); if (!A || !armsWanted()) return;
   if (swinging()) { A.forEach((a, k) => a.ok && feedArm(blades[k], a, m.at)); return }
   const used = [];
@@ -624,7 +664,7 @@ function onPose(m) {
 function armPoint(b, i, a, at) { const e = hand.euro[i] ||= [new Euro, new Euro], d = clamp((at - b.t) / 1000, .008, .1), o = b.off || [0, 0], k = b.arm; feed(b, e[0].f(a.f[0] + o[0], d), e[1].f(a.f[1] + o[1], d), at, 'hand', b.on ? b.size : Math.max(40, a.len * .38), 'arm'); if (b.arm === null) { b.arm = k; b.off = o } b.lm = null; (b.hist ||= []).push([at, b.x, b.y]); if (b.hist.length > 12) b.hist.shift(); b.pinch = false }
 function feedArm(b, a, at) { // Big swing: the blade is the whole forearm, reaching a little past the hand
   const now = performance.now(), dt = (at - b.t) / 1000, joined = b.on && b.seg && dt < gapOf(b) / 1000; if (dt <= 0) return;
-  if (!joined) { release(b); b.on = true; b.src = 'hand'; b.sweep = []; b.v = 0; b.e4 = [0, 0, 0, 0].map(() => new Euro(1.8, .012)) } b.via = 'arm';
+  if (!joined) { release(b); b.on = true; b.src = 'hand'; b.sweep = []; b.v = 0; b.e4 = [0, 0, 0, 0].map(() => new Euro(2.6, .018)) } b.via = 'arm';
   const d = clamp(dt, .008, .1), v4 = [a.e[0], a.e[1], a.f[0], a.f[1]].map((v, i) => b.e4[i].f(v, d)), len = Math.max(60, Math.hypot(v4[2] - v4[0], v4[3] - v4[1])), seg = [v4[0], v4[1], v4[0] + (v4[2] - v4[0]) * 1.4, v4[1] + (v4[3] - v4[1]) * 1.4];
   if (joined) {
     const o = b.seg, dx = seg[2] - o[2], dy = seg[3] - o[3], far = Math.hypot(dx, dy); b.v = b.v * .3 + far / dt * .7; const on = Math.max(300, len * 2.6) * (1.9 - opt.ssen / 100 * 1.5), dir = far > 8 ? [dx / far, dy / far] : b.dir, turn = b.dir && dir && b.dir[0] * dir[0] + b.dir[1] * dir[1] < -.4; b.dir = dir;
@@ -639,12 +679,12 @@ function drawArmBlade(b, now) {
   for (const p of b.sweep) if (p.a) { g.globalAlpha = .42 * (1 - (now - p.t) / 170); poly(g, [[p.s[0], p.s[1]], [p.s[2], p.s[3]], [p.e[2], p.e[3]], [p.e[0], p.e[1]]]); g.fill() }
   g.lineCap = 'round'; const L = b.active ? [[58, .12, c], [40, .22, c], [24, 1, c], [10, 1, '#fff']] : [[26, .14, c], [9, .75, c]]; for (const [w, a, k] of L) { g.globalAlpha = a; g.strokeStyle = k; g.lineWidth = w; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke() } g.globalAlpha = 1;
 }
-function pump() { // send each new camera picture to the trackers
-  checkLight(performance.now()); if (swapping) return;
-  if (!hand.live || vid.readyState < 2 || document.hidden) return; const ct = vid.currentTime;
-  if (armsWanted()) { if (!hand.pose) armsOn(); else if (hand.pose.ready && !hand.pose.busy && ct !== hand.plast) { hand.plast = ct; hand.pose.frame(vid, 384, Math.round(384 * vid.videoHeight / vid.videoWidth)) } }
-  if (ct === hand.last) return; const w = vid.videoWidth, h = vid.videoHeight, k = Math.min(1, 512 / w);
-  if (swinging()) hand.last = ct; else { if (hand.vision.busy) return; hand.last = ct; hand.vision.frame(vid, Math.round(w * k), Math.round(h * k)) }
+function pump() { // send each new camera picture to the trackers, the moment it arrives
+  if (swapping) return;
+  if (!hand.live || vid.readyState < 2 || document.hidden) return; const ct = vid.currentTime, at = shot.at || performance.now();
+  if (armsWanted()) { if (!hand.pose) armsOn(); else if (hand.pose.ready && !hand.pose.busy && ct !== hand.plast) { hand.plast = ct; hand.pose.frame(vid, 640, Math.round(640 * vid.videoHeight / vid.videoWidth), at) } }
+  if (ct === hand.last) return;
+  if (swinging()) hand.last = ct; else { if (hand.vision.busy) return; hand.last = ct; hand.vision.frame(closeUps(at), 0, 0, at) }
   if (opt.room && hand.room && ++hand.roomSkip % 2 === 0) hand.room.frame(vid, 256, 144);
 }
 async function roomOn() {
@@ -1025,8 +1065,8 @@ function move(dt) {
 }
 let lastT = 0, slow = 0, lag = 0, avg = 16;
 function loop(now) {
-  requestAnimationFrame(loop); const raw = now - lastT, dt = clamp(raw / 1000, .001, .05); lastT = now;
-  pump(); for (const b of blades) if (b.on && b.src === 'hand' && performance.now() - b.seen > gapOf(b)) release(b); hand.n = blades.filter(b => b.on && b.src === 'hand').length; if (hand.n) hand.seen = performance.now();
+  requestAnimationFrame(loop); const raw = now - lastT; if (raw < 250) raf += (raw - raf) * .05; const dt = clamp(raw / 1000, .001, .05); lastT = now;
+  checkLight(performance.now()); pump(); for (const b of blades) if (b.on && b.src === 'hand' && performance.now() - b.seen > gapOf(b)) release(b); hand.n = blades.filter(b => b.on && b.src === 'hand').length; if (hand.n) hand.seen = performance.now();
   const hold = stopT > 0 && !calm.matches; stopT = Math.max(0, stopT - dt); const F = S === 'play' && !settingsOpen && P && P.fin; if (F) finTick(dt); const sdt = F ? dt * (!F.blown ? .1 : .3 + .7 * easeIO(F.b / .7)) : hold ? dt * .06 : dt;
   if (P && !settingsOpen) tick(sdt, performance.now()); move(sdt); finCamera(); stage.classList.toggle('cine', !!(F && !F.blown)); stage.classList.toggle('hush', !!(F && F.b < .5)); snd.music(F && F.b < .9 ? 0 : S === 'play' && P ? (P.mode === 'drift' ? .6 : P.odT > 0 || P.phase === 'boss' ? 3 : P.phase === 'teach' ? .4 : P.mode === 'waves' ? Math.min(2.4, .7 + P.wave * .35) : P.cfg.len - P.t < 15 ? 3 : 2) : S === 'rest' ? .4 : 0); handButtons(dt); status();
   if (S === 'calib' && !settingsOpen) { const inside = blades.some(b => b.on && b.lm && Math.hypot((b.lm[9][0] + b.lm[0][0]) / 2 - 1006, (b.lm[9][1] + b.lm[0][1]) / 2 - 304) < 165); calibT = inside ? calibT + dt : Math.max(0, calibT - dt * 2); $('cring').setAttribute('stroke-dasharray', `${clamp(calibT / 1.5, 0, 1) * 100} 200`); $('chand').style.opacity = hand.n ? .15 : 1; $('ctext').textContent = inside ? 'Keep still, almost there' : hand.n ? 'Move your hand into the circle' : 'Raise a hand so the camera can see it'; if (calibT >= 1.5) { snd.go(); show('modes') } }
@@ -1036,9 +1076,9 @@ function loop(now) {
   }
   if (S === 'pause' && P && P.auto && !settingsOpen && hand.live) { pauseT = hand.n ? pauseT + dt : 0; if (pauseT > .5) resume() }
   // arm tracking must never slow the blades down
-  lag = hand.live && hand.pose && hand.pose.ready && opt.arm && !swinging() && S === 'play' && hand.gap / 2.6 > 75 ? lag + dt : 0; if (lag > 5) { lag = 0; armsFail('Arm tracking was turned off to keep your blades quick.') }
+  lag = hand.live && hand.pose && hand.pose.ready && opt.arm && !swinging() && S === 'play' && hand.every > 120 ? lag + dt : 0; if (lag > 6) { lag = 0; armsRest('Arm tracking is resting for now to keep your blades quick.') }
   // keep it smooth: lower the picture quality first, then stop hiding the room
-  if (raw < 250 && !document.hidden) { avg += (raw - avg) * .03; slow = avg > 26 ? slow + dt : 0; if (slow > 3) { slow = 0; avg = 16; if (quality > .6) { quality = quality > .8 ? .75 : .55; fit() } else if (hand.pose && opt.arm && !(P && P.mode === 'swing')) armsFail('Arm tracking was turned off to keep the game smooth.'); else if (opt.room && hand.room) roomFail('Hide my room was turned off to keep the game smooth.') } }
+  if (raw < 250 && !document.hidden) { avg += (raw - avg) * .03; slow = avg > 26 ? slow + dt : 0; if (slow > 3) { slow = 0; avg = 16; if (quality > .6) { quality = quality > .8 ? .75 : .55; fit() } else if (hand.pose && opt.arm && !(P && P.mode === 'swing')) armsRest('Arm tracking is resting for now to keep the game smooth.'); else if (opt.room && hand.room) roomFail('Hide my room was turned off to keep the game smooth.') } }
   draw(dt, performance.now());
 }
 addEventListener('resize', () => { fit(); findButtons() }); fit(); drawOpt(); board.build(); show('start'); board.refresh(); document.fonts && ['italic 900 40px Kanit', '700 20px Rubik'].forEach(f => document.fonts.load(f).catch(() => {})); requestAnimationFrame(loop);
