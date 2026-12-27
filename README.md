@@ -3,6 +3,8 @@
 A space slicing game you play with your hands through a webcam, or with a mouse or touch.
 High scores are shared between every screen at the event, and each one is deleted after 24 hours.
 
+Created by **Kiu Kwan Tai**. © 2026 Kiu Kwan Tai. All rights reserved.
+
 ## 1. Set up Firebase (about 5 minutes)
 
 1. Go to https://console.firebase.google.com and create a project. You can say no to Analytics.
@@ -49,3 +51,9 @@ To clear the board early, open the Data tab in Firebase and delete `scores`.
 - Scores are sent by the player's browser, so a skilled person could send a fake one. The rules block impossible values, not every fake. For prizes, have staff watch the winning round.
 - Names are public. The game blocks rude words, and hides any that get into the database another way.
 - To change how hard the game is, search `index.html` for `const LEVELS`.
+
+## Copyright
+
+© 2026 Kiu Kwan Tai. All rights reserved. This repository is public so the game can be played, not so it can be reused. See `LICENSE`.
+
+Hand and body tracking is by Google (MediaPipe, Apache 2.0). The Kanit and Rubik fonts are under the SIL Open Font License. See `THIRD-PARTY.txt`.
