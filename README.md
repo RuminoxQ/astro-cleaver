@@ -46,6 +46,13 @@ To clear the board early, open the Data tab in Firebase and delete `scores`.
 - If the internet drops, scores are kept on that device and sent when it comes back.
 - Stand the player facing a light, not with a window behind them.
 
+## Running it at the event
+
+- Press **Turn on camera** once at the start of the day. It stays on between players.
+- After a round, the player swipes to play again, or chooses **Next player**. That runs the setup again for the new person.
+- If nobody is there, the game counts down and gets ready for the next player by itself.
+- To switch the camera off, use a mouse: **Settings**, then **Turn off**. Hands cannot press it.
+
 ## Good to know
 
 - Scores are sent by the player's browser, so a skilled person could send a fake one. The rules block impossible values, not every fake. For prizes, have staff watch the winning round.
